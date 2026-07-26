@@ -30,6 +30,34 @@ interface RawTagsResponse {
   models?: RawOllamaModel[];
 }
 
+interface RawShowResponse {
+  capabilities?: string[];
+  model_info?: Record<string, unknown>;
+}
+
+/**
+ * /api/tags sometimes under-reports capabilities (observed: a qwen3-family
+ * model that /api/show confirms is tool-capable came back as
+ * capabilities:["completion"] only from /api/tags). Union both endpoints
+ * per model so the UI never wrongly locks a model out of tool calling.
+ * Failures here (model gone, timeout) fall back to the /api/tags value.
+ */
+async function fetchShowCapabilities(name: string): Promise<string[]> {
+  try {
+    const res = await fetch(`${OLLAMA_HOST}/api/show`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: name }),
+      signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as RawShowResponse;
+    return data.capabilities ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function listModels(): Promise<OllamaModel[]> {
   const res = await fetch(`${OLLAMA_HOST}/api/tags`, {
     signal: AbortSignal.timeout(LIST_MODELS_TIMEOUT_MS),
@@ -38,9 +66,12 @@ export async function listModels(): Promise<OllamaModel[]> {
     throw new Error(`Ollama /api/tags failed: ${res.status} ${res.statusText}`);
   }
   const data = (await res.json()) as RawTagsResponse;
+  const rawModels = data.models ?? [];
 
-  const models: OllamaModel[] = (data.models ?? []).map((m) => {
-    const capabilities = m.capabilities ?? [];
+  const showCapabilities = await Promise.all(rawModels.map((m) => fetchShowCapabilities(m.name)));
+
+  const models: OllamaModel[] = rawModels.map((m, i) => {
+    const capabilities = Array.from(new Set([...(m.capabilities ?? []), ...showCapabilities[i]]));
     return {
       name: m.name,
       family: m.details?.family ?? "",
