@@ -1,36 +1,41 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Chatterbox
 
-## Getting Started
+Local chat UI for your Ollama models. Chat completion, context compaction, and web tools (Tavily search, Firecrawl scrape/crawl). Model list is re-fetched from Ollama on every start.
 
-First, run the development server:
+## Setup
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+1. Copy the env file and fill in your keys:
+   ```bash
+   cp .env.example .env.local
+   ```
+   - `OLLAMA_HOST` — defaults to `http://192.168.122.1:11434`
+   - `TAVILY_API_KEY` — enables the `web_search` tool
+   - `FIRECRAWL_API_KEY` — enables the `web_scrape` and `web_crawl` tools
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+   Tools with no key are greyed out in the UI automatically.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+2. Install and run:
+   ```bash
+   npm install
+   npm run dev
+   ```
+   Open http://localhost:3000.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## How it works
 
-## Learn More
+- **Models** — `GET /api/models` reads Ollama `/api/tags` on every load; embedding models are hidden from the picker. Capability chips (tools / thinking / vision) come straight from Ollama. Only tool-capable models can use web search.
+- **Chat** — `POST /api/chat` streams Server-Sent Events. Runs an agentic tool loop: the model can call `web_search`, `web_scrape`, `web_crawl`; the server executes them and feeds results back, capped at `MAX_TOOL_ROUNDS` rounds.
+- **Compaction** — `POST /api/compact` summarizes older turns with the same model and keeps the last few intact, so a long chat fits back inside the context window. The context meter turns amber past 75% and red past 90%.
+- **Storage** — the conversation lives in `sessionStorage` only. Close the tab and it's gone; nothing is written to disk or a database.
 
-To learn more about Next.js, take a look at the following resources:
+## Config knobs (`.env.local`)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| var | default | meaning |
+|---|---|---|
+| `OLLAMA_HOST` | `http://192.168.122.1:11434` | Ollama server, no trailing slash |
+| `MAX_TOOL_ROUNDS` | `5` | max tool-call rounds per turn |
+| `COMPACT_THRESHOLD` | `0.75` | context fill fraction that flags "compact" |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Stack
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Next.js 16 (App Router) · React 19 · TypeScript · Tailwind v4. No database.
