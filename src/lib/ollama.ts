@@ -95,11 +95,17 @@ export async function listModels(): Promise<OllamaModel[]> {
   return models;
 }
 
-/** Ollama's tool_calls[].function.arguments is normally an object already. */
+/**
+ * Ollama's tool_calls[].function.arguments is normally an object already.
+ * `index` identifies the call's slot when multiple tool calls stream across
+ * separate chunks (one call per chunk, tagged by index) rather than arriving
+ * together in a single array.
+ */
 export interface OllamaToolCall {
   function: {
     name: string;
     arguments: Record<string, unknown> | string;
+    index?: number;
   };
 }
 

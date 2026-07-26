@@ -108,6 +108,11 @@ export async function POST(request: NextRequest) {
           let assistantContent = "";
           let assistantThinking = "";
           let assistantToolCalls: ToolCall[] = [];
+          // Ollama streams tool calls one-per-chunk, each tagged with the call's
+          // `function.index` — not as a single combined array. Accumulate by
+          // index and assign our own ids only once, after the stream ends, so
+          // ids can never collide or duplicate regardless of chunk order.
+          const toolCallsByIndex = new Map<number, { name: string; arguments: unknown }>();
 
           for await (const chunk of chatStream(
             {
@@ -130,17 +135,18 @@ export async function POST(request: NextRequest) {
               assistantThinking += msg.thinking;
               send({ type: "thinking", text: msg.thinking });
             }
-            // Ollama emits tool_calls in a mid-stream chunk with done=false, not
-            // only on the final chunk — accumulate them wherever they appear.
+            // Ollama emits tool_calls wherever it likes — a mid-stream chunk
+            // with done=false, the final done=true chunk, or one chunk per
+            // call — so accumulate on every occurrence, keyed by index.
             if (msg?.tool_calls && msg.tool_calls.length > 0) {
-              const base = assistantToolCalls.length;
-              assistantToolCalls.push(
-                ...msg.tool_calls.map((tc, idx) => ({
-                  id: `call_${round}_${base + idx}`,
-                  name: tc.function.name,
-                  arguments: parseToolCallArguments(tc.function.arguments),
-                }))
-              );
+              msg.tool_calls.forEach((tc, arrIdx) => {
+                const index = tc.function.index ?? arrIdx;
+                const existing = toolCallsByIndex.get(index);
+                toolCallsByIndex.set(index, {
+                  name: tc.function.name || existing?.name || "",
+                  arguments: tc.function.arguments ?? existing?.arguments ?? {},
+                });
+              });
             }
             if (chunk.done) {
               if (typeof chunk.prompt_eval_count === "number") {
@@ -153,6 +159,14 @@ export async function POST(request: NextRequest) {
               }
             }
           }
+
+          assistantToolCalls = Array.from(toolCallsByIndex.entries())
+            .sort(([a], [b]) => a - b)
+            .map(([, tc], i) => ({
+              id: `call_${round}_${i}`,
+              name: tc.name,
+              arguments: parseToolCallArguments(tc.arguments),
+            }));
 
           const assistantMessage: ChatMessage = {
             id: randomUUID(),
